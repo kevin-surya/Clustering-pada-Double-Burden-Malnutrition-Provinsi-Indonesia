@@ -1,0 +1,369 @@
+---
+title: "Preprocessing Data Klasterisasi K-Means"
+author: "Analisis Paradoks Gizi"
+date: "November 2025"
+output: 
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 2
+    code_folding: hide
+    theme: paper
+    highlight: tango
+    css: styles.css
+---
+```{css, echo=FALSE}
+body {
+  background-color: #FAFDF6 !important;
+  font-family: "Segoe UI", Calibri, sans-serif;
+  color: #2C3E50;
+}
+
+.main-container {
+  background-color: #FAFDF6 !important;
+}
+
+.tocify {
+  background-color: #FFFFFF !important;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.06);
+  border: 1px solid #E8ECEF;
+}
+
+.tocify-header {
+  font-weight: 600;
+  color: #2C3E50;
+}
+
+.tocify-item {
+  color: #34495E !important;
+  font-weight: 500;
+}
+
+.tocify-item.active {
+  background-color: #E3F2FD !important;
+  font-weight: bold;
+  border-left: 4px solid #3498DB;
+  color: #1976D2 !important;
+}
+
+h1, h2, h3, h4 {
+  color: #2C3E50 !important;
+  font-weight: 600;
+}
+
+h1 {
+  border-bottom: 3px solid #3498DB;
+  padding-bottom: 10px;
+}
+
+h2 {
+  border-bottom: 1px solid #E0E0E0;
+  padding-bottom: 8px;
+}
+
+pre {
+  background-color: #F5F8F5 !important;
+  border: 1px solid #E0E0E0;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+
+code {
+  background-color: #EBF5FB !important;
+  color: #2C3E50;
+}
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.width = 10, fig.height = 6)
+```
+
+# Load Library & Data
+```{r}
+required_pkgs <- c("readxl","dplyr","ggplot2","tidyr","scales","corrplot","GGally","psych","DescTools","tibble","cluster")
+new_pkgs <- required_pkgs[!(required_pkgs %in% installed.packages()[,"Package"])]
+if(length(new_pkgs)) install.packages(new_pkgs)
+lapply(required_pkgs, library, character.only = TRUE)
+
+file_path <- "D:/PDM/Copy of Data_Clustered.xlsx"
+df_all <- readxl::read_excel(file_path)
+
+df <- df_all %>%
+  select(
+    Provinsi,
+    `Prevalensi Obesitas`,
+    `Prevalensi Ketidakcukupan Pangan`,
+    `Kerawanan Pangan`
+  )
+
+df_num <- df %>% select(-Provinsi)
+glimpse(df_all)
+```
+
+# Preprocesing
+## Cek Normalitas Awal
+```{r}
+library(dplyr)
+
+# df_num = data asli numerik
+normality_raw <- df_num %>%
+  summarise(across(everything(), ~ shapiro.test(.)$p.value))
+
+normality_raw
+```
+
+
+## 2.1 Distribusi & Deteksi Outlier
+```{r}
+df_long <- df_num %>%
+  mutate(id = row_number()) %>%
+  pivot_longer(cols = -id, names_to = "Variabel", values_to = "Nilai")
+
+ggplot(df_long, aes(x = Nilai)) +
+  geom_histogram(bins = 25, fill = "#FFB84D", color = "white", alpha = 0.9) +
+  facet_wrap(~Variabel, scales = "free") +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Distribusi Tiap Variabel", x = "Nilai", y = "Frekuensi") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+
+ggplot(df_long, aes(x = Variabel, y = Nilai)) +
+  geom_boxplot(fill = "#FF9999", alpha = 0.8, outlier.colour = "#D45252", outlier.size = 3) +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Boxplot – Deteksi Outlier", x = "", y = "Nilai") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+```
+
+## 2.2 Matrix Korelasi
+```{r}
+corr_mat <- cor(df_num, use = "pairwise.complete.obs", method = "pearson")
+
+corrplot::corrplot(corr_mat,
+                   method = "color",
+                   addCoef.col = "black",
+                   number.cex = 1,
+                   tl.col = "black",
+                   tl.srt = 45,
+                   title = "Matriks Korelasi Pearson",
+                   mar = c(0,0,2,0),
+                   col = colorRampPalette(c("#FF9999", "#FFB84D", "#FFFBE6", "#B3E2A7"))(200))
+```
+
+## 2.3 Penanganan Outlier & Scalling
+```{r}
+# Robust scaling
+robust_scale <- function(x) (x - median(x)) / mad(x)
+df_robust <- df_num %>% mutate(across(everything(), robust_scale))
+
+#Normalitas Robust
+normality_robust <- df_robust %>%
+  summarise(across(everything(), ~ shapiro.test(.)$p.value))
+
+normality_robust
+
+# Winsorizing + Z-score
+winsorize_vec <- function(x, probs = c(0.01, 0.99)) {
+  qs <- quantile(x, probs = probs, na.rm = TRUE)
+  pmin(pmax(x, qs[1]), qs[2])
+}
+
+df_wins_manual <- as.data.frame(lapply(df_num, winsorize_vec, probs = c(0.01, 0.99)))
+
+#Normalitas Winsorizing
+normality_wins <- df_wins_manual %>%
+  summarise(across(everything(), ~ shapiro.test(.)$p.value))
+
+normality_wins
+
+colnames(df_wins_manual) <- colnames(df_num)
+df_scaled <- as.data.frame(scale(df_wins_manual))
+
+#Normalitas Z-score
+normality_z <- df_scaled %>%
+  summarise(across(everything(), ~ shapiro.test(.)$p.value))
+
+normality_z
+
+
+df_final <- bind_cols(Provinsi = df$Provinsi, df_scaled)
+df_final
+```
+
+## 2.4 PCA
+```{r}
+pca <- prcomp(df_scaled, center = FALSE, scale. = FALSE)
+summary(pca)
+
+plot(pca, type = "l", main = "Scree Plot PCA", col = "#D4A574", lwd = 3)
+pca$rotation %>% round(3)
+
+df_pca <- as.data.frame(pca$x[, 1:2])
+colnames(df_pca) <- c("PC1", "PC2")
+```
+
+# Analisis CLuster
+## 3.1 Penentuan Jumlah Cluster Optimal
+```{r}
+set.seed(123)
+
+# --- Hitung WCSS (Elbow) ---
+wcss <- numeric()
+for (k in 1:10) {
+  km <- kmeans(df_pca, centers = k, nstart = 25)
+  wcss[k] <- km$tot.withinss
+}
+
+# --- Hitung Silhouette ---
+sil <- numeric()
+for (k in 2:10) {
+  km <- kmeans(df_pca, centers = k, nstart = 25)
+  s <- silhouette(km$cluster, dist(df_pca))
+  sil[k] <- mean(s[, 3])
+}
+
+# --- Tentukan k optimal dari Silhouette ---
+best_k <- which.max(sil)   # index k dengan nilai silhouette tertinggi
+best_sil_value <- max(sil, na.rm = TRUE)
+
+# --- Plot Elbow dan Silhouette ---
+par(mfrow=c(1,2), mar=c(5,4,4,2))
+
+# ---- Elbow ----
+plot(1:10, wcss, type = "b", pch = 19, col = "#D4A574",
+     xlab = "Jumlah Cluster (k)", ylab = "Within-Cluster SS",
+     main = "Elbow Method")
+
+# ---- Silhouette ----
+plot(2:10, sil[2:10], type = "b", pch = 19, col = "#FF9999",
+     xlab = "Jumlah Cluster (k)", ylab = "Rata-rata Silhouette",
+     main = "Silhouette Method")
+
+# Tambahkan garis vertikal untuk k terbaik
+abline(v = best_k, col = "red", lwd = 2, lty = 2)
+
+# Tambahkan teks penanda k optimal
+text(best_k + 0.3, best_sil_value,
+     labels = paste0("k* = ", best_k),
+     col = "red", pos = 4)
+```
+
+## 3.2 K-Means (k = 2) & Visualisasi Cluster
+```{r}
+set.seed(123)
+km_pca <- kmeans(df_pca, centers = 2, nstart = 25)
+
+df_cluster_pca <- df %>%
+  mutate(
+    cluster = factor(km_pca$cluster),
+    PC1 = df_pca$PC1,
+    PC2 = df_pca$PC2
+  )
+
+library(ggplot2)
+
+ggplot(df_cluster_pca, aes(PC1, PC2, color = cluster, label = Provinsi)) +
+  geom_point(size = 4.5, alpha = 0.9) +
+  geom_text(vjust = -0.8, size = 3.5, fontface = "bold", show.legend = FALSE) +
+  scale_color_manual(values = c("#FF9999", "#B3E2A7")) + 
+  theme_minimal(base_size = 13) +
+  labs(
+    title = "Hasil K-Means Clustering (k = 2) pada Ruang PCA",
+    subtitle = "Data sudah melalui winsorizing + standardisasi + PCA",
+    x = "Principal Component 1",
+    y = "Principal Component 2"
+  ) +
+  theme(
+    plot.title = element_text(size = 18, face = "bold", color = "#8B6F47"),
+    legend.position = "bottom"
+  )
+```
+
+## 3.3 Profil Rata-rata Tiap Cluster (Variabel Asli)
+```{r}
+vars_profile <- c(
+  "Prevalensi Obesitas",
+  "Prevalensi Ketidakcukupan Pangan",
+  "Kerawanan Pangan"
+)
+
+cluster_profile <- df_final %>%
+  mutate(cluster = factor(km_pca$cluster)) %>%
+  group_by(cluster) %>%
+  summarise(
+    across(all_of(vars_profile), ~ mean(.x, na.rm = TRUE), .names = "{col}")
+  ) %>%
+  mutate(across(where(is.numeric), ~ round(.x, 3)))
+
+cluster_profile
+```
+
+## Ringkasan Hasil Clustering
+```{r tabel-cluster-simple, echo=FALSE, message=FALSE}
+library(DT)
+
+profile_asli <- df %>% 
+  mutate(cluster = factor(km_pca$cluster)) %>%
+  group_by(cluster) %>%
+  summarise(
+    Jumlah_Provinsi = n(),
+    `Obesitas (%)` = round(mean(`Prevalensi Obesitas`, na.rm = TRUE), 2),
+    `Ketidakcukupan Pangan (%)` = round(mean(`Prevalensi Ketidakcukupan Pangan`, na.rm = TRUE), 2),
+    `Kerawanan Pangan (%)` = round(mean(`Kerawanan Pangan`, na.rm = TRUE), 2)
+  ) %>%
+  mutate(
+    Nama_Cluster = case_when(
+      `Obesitas (%)` >= 23 ~ "Overnutrisi (Makmur)",
+      `Obesitas (%)` <= 18 ~ "Kerawanan Pangan Klasik", 
+      TRUE ~ "Paradoks Gizi Ganda (Prioritas)"
+    ),
+    Karakteristik = case_when(
+      Nama_Cluster == "Overnutrisi (Makmur)" ~ "Obesitas tinggi ✓ | Akses pangan baik",
+      Nama_Cluster == "Kerawanan Pangan Klasik" ~ "Obesitas rendah | Kerawanan tinggi ✗",
+      TRUE ~ "Obesitas tinggi + Kerawanan tinggi ✗ | Prioritas utama"
+    )
+  ) %>%
+  select(Nama_Cluster, Jumlah_Provinsi, `Obesitas (%)`, `Ketidakcukupan Pangan (%)`, `Kerawanan Pangan (%)`, Karakteristik)
+
+datatable(profile_asli,
+          rownames = FALSE,
+          options = list(
+            pageLength = 3,
+            searching = FALSE,
+            ordering = TRUE,
+            dom = 't'  # hanya tabel, tanpa search/excel biar super minimalis
+          ),
+          class = 'cell-border stripe hover',
+          caption = htmltools::tags$caption(
+            style = 'caption-side: top; text-align: center; font-size: 20px; font-weight: bold; color: #2C3E50; margin-bottom: 15px;',
+            "3 Cluster Paradoks Gizi Indonesia"
+          )
+) %>%
+  formatStyle("Nama_Cluster", fontWeight = 'bold', color = '#1976D2', fontSize = '15px') %>%
+  formatStyle(columns = names(profile_asli), fontSize = '14px')
+```
+
+# Semua Plot Normalitas
+```{r}
+#Sebelum
+par(mfrow=c(1,3))
+qqnorm(df_num$`Prevalensi Obesitas`); qqline(df_num$`Prevalensi Obesitas`)
+qqnorm(df_num$`Prevalensi Ketidakcukupan Pangan`); qqline(df_num$`Prevalensi Ketidakcukupan Pangan`)
+qqnorm(df_num$`Kerawanan Pangan`); qqline(df_num$`Kerawanan Pangan`)
+#Winsorizing
+par(mfrow=c(1,3))
+qqnorm(df_wins_manual$`Prevalensi Obesitas`); qqline(df_wins_manual$`Prevalensi Obesitas`)
+qqnorm(df_wins_manual$`Prevalensi Ketidakcukupan Pangan`); qqline(df_wins_manual$`Prevalensi Ketidakcukupan Pangan`)
+qqnorm(df_wins_manual$`Kerawanan Pangan`); qqline(df_wins_manual$`Kerawanan Pangan`)
+#Robust
+par(mfrow=c(1,3))
+qqnorm(df_robust$`Prevalensi Obesitas`); qqline(df_robust$`Prevalensi Obesitas`)
+qqnorm(df_robust$`Prevalensi Ketidakcukupan Pangan`); qqline(df_robust$`Prevalensi Ketidakcukupan Pangan`)
+qqnorm(df_robust$`Kerawanan Pangan`); qqline(df_robust$`Kerawanan Pangan`)
+#Z-Score
+par(mfrow=c(1,3))
+qqnorm(df_scaled$`Prevalensi Obesitas`); qqline(df_scaled$`Prevalensi Obesitas`)
+qqnorm(df_scaled$`Prevalensi Ketidakcukupan Pangan`); qqline(df_scaled$`Prevalensi Ketidakcukupan Pangan`)
+qqnorm(df_scaled$`Kerawanan Pangan`); qqline(df_scaled$`Kerawanan Pangan`)
+```

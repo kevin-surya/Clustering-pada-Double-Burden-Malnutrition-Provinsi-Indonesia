@@ -1,0 +1,145 @@
+---
+title: "Ward's Method"
+author: "Fardla"
+date: "2025-11-18"
+output: html_document
+---
+
+```{r library, include = TRUE}
+# Library
+library(readr)
+library(ggplot2)
+library(dplyr)
+library(readxl)
+library(tidyr)
+library(GGally)
+library(scales)
+```
+
+```{r dataset, include = TRUE}
+# Dataset
+df_all <- read_excel("C:/Users/WORKPLUS/Downloads/dataclus.xlsx")
+df <- df_all %>%
+  select(
+    Provinsi,
+    `Prevalensi Obesitas (%)`,
+    `Prevalensi Ketidakcukupan Pangan (%)`,
+    `Kerawanan Pangan (%)`
+  )
+
+df_num <- df %>% select(-Provinsi)
+glimpse(df_all)
+```
+```{r outlier, include = TRUE}
+# Distribusi Variabel 
+df_long <- df_num %>%
+  mutate(id = row_number()) %>%
+  pivot_longer(cols = -id, names_to = "Variabel", values_to = "Nilai")
+
+ggplot(df_long, aes(x = Nilai)) +
+  geom_histogram(bins = 25, fill = "#FFB84D", color = "white", alpha = 0.9) +
+  facet_wrap(~Variabel, scales = "free") +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Distribusi Tiap Variabel", x = "Nilai", y = "Frekuensi") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+
+# Deteksi Outlier
+ggplot(df_long, aes(x = Variabel, y = Nilai)) +
+  geom_boxplot(fill = "#FF9999", alpha = 0.8, outlier.colour = "#D45252", outlier.size = 3) +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Boxplot – Deteksi Outlier", x = "", y = "Nilai") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+```
+
+```{r corr, include = TRUE}
+# Matriks Korelasi
+corr_mat <- cor(df_num, use = "pairwise.complete.obs", method = "pearson")
+corrplot::corrplot(corr_mat,
+                   method = "color",
+                   addCoef.col = "black",
+                   number.cex = 1,
+                   tl.col = "black",
+                   tl.srt = 45,
+                   title = "Matriks Korelasi Pearson",
+                   mar = c(0,0,2,0),
+                   col = colorRampPalette(c("#FF9999", "#FFB84D", "#FFFBE6", "#B3E2A7"))(200))
+```
+
+```{r scalling, include = TRUE}
+# Scalling
+robust_scale <- function(x) (x - median(x)) / mad(x)
+df_robust <- df_num %>% mutate(across(everything(), robust_scale))
+```
+
+```{r outlier, include = TRUE}
+# Outlier Handling
+winsorize_vec <- function(x, probs = c(0.01, 0.99)) {
+  qs <- quantile(x, probs = probs, na.rm = TRUE)
+  pmin(pmax(x, qs[1]), qs[2])
+}
+
+df_wins_manual <- as.data.frame(lapply(df_num, winsorize_vec, probs = c(0.01, 0.99)))
+colnames(df_wins_manual) <- colnames(df_num)
+df_scaled <- as.data.frame(scale(df_wins_manual))
+df_final <- bind_cols(Provinsi = df$Provinsi, df_scaled)
+```
+
+```{r PCA, include = TRUE}
+# PCA
+pca <- prcomp(df_scaled, center = FALSE, scale. = FALSE)
+summary(pca)
+
+plot(pca, type = "l", main = "Scree Plot PCA", col = "#D4A574", lwd = 3)
+pca$rotation %>% round(3)
+
+df_pca <- as.data.frame(pca$x[, 1:2])
+colnames(df_pca) <- c("PC1", "PC2")
+```
+
+```{r Ward's, include = TRUE}
+# Final Data
+df_final
+# Gunakan df_final yang sudah berisi Provinsi + variabel terstandarisasi
+df_final2 <- df_final
+# Jadikan Provinsi sebagai rownames
+rownames(df_final2) <- df_final2$Provinsi
+# Hapus kolom Provinsi dari numerik
+df_final2 <- df_final2 %>% select(-Provinsi)
+# Konversi ke matrix
+data_mat <- as.matrix(df_final2)
+# Hitung matriks jarak 
+dist_mat <- dist(data_mat, method = "euclidean")
+# Hierarchical clustering dengan metode Ward
+hc <- hclust(dist_mat, method = "ward.D2")
+# Plot dendrogram
+plot(hc, main = "Clustering dengan Ward's Method", xlab = "", sub = "")
+klaster <- cutree(hc, k=3)
+rect.hclust(hc, k=3, border = "red")
+```
+
+```{r mean, include = TRUE}
+# Gabungkan cluster ke data asli
+dataward3_asli <- data.frame(df_num, Cluster = klaster)
+meanclusward_asli <- aggregate(. ~ Cluster, data = dataward3_asli, mean)
+print("Rata-rata per variabel untuk metode Ward k = 3 (skala asli)")
+print(meanclusward_asli)
+```
+```{r anggota, include = TRUE}
+# Anggota Klaster 1
+klaster1 <- dataward3[dataward3$Cluster == 1, ]
+print("Anggota Klaster 1:")
+print(klaster1)
+
+# Anggota Klaster 2
+klaster2 <- dataward3[dataward3$Cluster == 2, ]
+print("Anggota Klaster 2:")
+print(klaster2)
+
+# Anggota Klaster 3
+klaster3 <- dataward3[dataward3$Cluster == 3, ]
+print("Anggota Klaster 3:")
+print(klaster3)
+```
+
+
+

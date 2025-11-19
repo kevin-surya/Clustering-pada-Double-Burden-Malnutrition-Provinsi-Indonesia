@@ -1,0 +1,241 @@
+---
+title: "TUGAS 123"
+author: "Warastri Sava Ruciragati M0723090"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Import Library
+```{r}
+library(readxl)
+library(dplyr)
+library(ggplot2)
+library(factoextra)
+
+```
+
+#Import Data
+```{r}
+data <- Data_clustering_obesitas_PoU_Kerawanan_makanan
+data_num <- data[, c("Prevalensi Obesitas",
+                     "Prevalensi Ketidakcukupan Pangan",
+                     "Kerawanan Pangan")]
+head(data)
+```
+
+#Struktur Data
+```{r}
+str(data)
+summary(data)
+```
+
+#Cek Missing Value
+```{r}
+sum(is.na(data))
+data <- na.omit(data)
+```
+
+#Normalisasi Data(Standarisasi)
+```{r}
+data_scaled <- scale(data_num)
+data_scaled
+```
+
+#Hitung Jarak Antar Objek
+```{r}
+dist_matrix <- dist(data_scaled, method = "euclidean")
+length(dist_matrix)
+options(max.print = 1000000)
+full_matrix <- as.matrix(dist_matrix)
+full_matrix
+```
+
+#Klaster Hierarki
+```{r}
+hc_complete <- hclust(dist_matrix, method = "complete")
+hc_complete
+```
+
+#Visualisasi Dendogram
+```{r}
+plot(hc_complete, 
+     main = "Dendrogram - Metode Complete Linkage", 
+     xlab = "", 
+     sub = "", 
+     cex = 0.8)
+
+```
+
+#Tentukan Banyak Klaster menggunakan lonjakan tertinggi
+```{r}
+# Ambil informasi tinggi penggabungan
+h <- hc_complete$height
+
+# Hitung perbedaan antar height
+jump <- diff(h)
+
+# Cari lonjakan (gap) terbesar
+largest_jump <- which.max(jump)
+
+largest_jump
+
+```
+
+#Melakukan penggabungan jarak terdekat 
+```{r}
+dist_obj <- as.dist(full_matrix)
+hc <- hclust(dist_obj, method = "complete")
+
+provinsi <- rownames(full_matrix)
+
+get_cluster_name <- function(step, merge_matrix, provinsi, cluster_list) {
+  left <- merge_matrix[step, 1]
+  right <- merge_matrix[step, 2]
+  
+  # kiri
+  if (left < 0) {
+    left_name <- provinsi[abs(left)]
+  } else {
+    left_name <- paste(cluster_list[[left]], collapse = ", ")
+  }
+  
+  # kanan
+  if (right < 0) {
+    right_name <- provinsi[abs(right)]
+  } else {
+    right_name <- paste(cluster_list[[right]], collapse = ", ")
+  }
+  
+  return(list(left_name = left_name, right_name = right_name))
+}
+
+
+merge_matrix <- hc$merge
+heights <- hc$height
+
+cluster_list <- list()
+
+results <- data.frame(
+  Stage = 1:nrow(merge_matrix),
+  Gabungan = character(nrow(merge_matrix)),
+  Height = heights,
+  stringsAsFactors = FALSE
+)
+
+for (i in 1:nrow(merge_matrix)) {
+  nama <- get_cluster_name(i, merge_matrix, provinsi, cluster_list)
+  
+  # simpan klaster baru
+  new_cluster <- c(
+    unlist(strsplit(nama$left_name, ", ")),
+    unlist(strsplit(nama$right_name, ", "))
+  )
+  
+  cluster_list[[i]] <- new_cluster
+  
+  # Tulis ke tabel
+  results$Gabungan[i] <- paste0("{ ", nama$left_name, " } + { ", nama$right_name, " }")
+}
+
+print(results)
+
+```
+
+#Mendapatkan koefisien Height dari lonjakan dan selisih yang digunakan untuk penentuan 
+```{r}
+dist_obj <- as.dist(full_matrix)
+hc <- hclust(dist_obj, method = "complete")
+
+provinsi <- rownames(full_matrix)
+
+get_cluster_name <- function(step, merge_matrix, provinsi, cluster_list) {
+  left <- merge_matrix[step, 1]
+  right <- merge_matrix[step, 2]
+  
+  # kiri
+  if (left < 0) {
+    left_name <- provinsi[abs(left)]
+  } else {
+    left_name <- paste(cluster_list[[left]], collapse = ", ")
+  }
+  
+  # kanan
+  if (right < 0) {
+    right_name <- provinsi[abs(right)]
+  } else {
+    right_name <- paste(cluster_list[[right]], collapse = ", ")
+  }
+  
+  return(list(left_name = left_name, right_name = right_name))
+}
+
+merge_matrix <- hc$merge
+heights <- hc$height
+
+cluster_list <- list()
+
+# siapkan tabel hasil
+results <- data.frame(
+  Stage = 1:nrow(merge_matrix),
+  Gabungan = character(nrow(merge_matrix)),
+  Height = heights,
+  Koefisien = heights,   # kolom baru
+  Selisih = NA,          # kolom baru
+  stringsAsFactors = FALSE
+)
+
+for (i in 1:nrow(merge_matrix)) {
+  nama <- get_cluster_name(i, merge_matrix, provinsi, cluster_list)
+  
+  new_cluster <- c(
+    unlist(strsplit(nama$left_name, ", ")),
+    unlist(strsplit(nama$right_name, ", "))
+  )
+  
+  cluster_list[[i]] <- new_cluster
+  
+  results$Gabungan[i] <- paste0("{ ", nama$left_name, " } + { ", nama$right_name, " }")
+  
+  # hitung selisih
+  if (i == 1) {
+    results$Selisih[i] <- NA
+  } else {
+    results$Selisih[i] <- results$Height[i] - results$Height[i-1]
+  }
+}
+
+print(results)
+
+```
+
+#Profilling Kluster menggunakan rata-rata
+```{r}
+# Gabungkan data asli dengan nomor cluster
+profil_data <- data.frame(
+  Cluster = factor(cluster_result),
+  data_num
+)
+
+# Hitung rata-rata setiap variabel untuk masing-masing cluster
+cluster_profile <- aggregate(. ~ Cluster, data = profil_data, FUN = mean)
+
+# Tampilkan tabel karakteristik cluster
+print(cluster_profile)
+
+```
+
+
+#Visualisasi Klaster
+```{r}
+fviz_cluster(list(data = data_scaled, cluster = clusters),
+             geom = "point",
+             main = "Visualisasi Klaster (Complete Linkage)")
+
+```
+

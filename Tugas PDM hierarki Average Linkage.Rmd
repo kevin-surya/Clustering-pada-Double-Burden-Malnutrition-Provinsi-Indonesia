@@ -1,0 +1,193 @@
+---
+title: "Analisis Klastering Obesitas, PoU, dan Kerawanan Pangan"
+author: ""
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_depth: 3
+    theme: cosmo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+``` 
+
+## 1. Import Data
+```{r}
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+library(readxl)
+
+file_path <- "D:/Perkuliahan UNS/Pengantar Data Mining/Data clustering obesitas,PoU,Kerawanan makanan.xlsx"
+df_all <- read_excel(file_path)
+df_all
+
+df <- df_all %>%
+  select(
+    Provinsi,
+    `Prevalensi Obesitas`,
+    `Prevalensi Ketidakcukupan Pangan`,
+    `Kerawanan Pangan`
+  )
+
+df_num <- df %>% select(-Provinsi)
+glimpse(df_all)
+``` 
+
+## 2. Distribusi Variabel
+```{r}
+df_long <- df_num %>%
+  mutate(id = row_number()) %>%
+  pivot_longer(cols = -id, names_to = "Variabel", values_to = "Nilai")
+
+ggplot(df_long, aes(x = Nilai)) +
+  geom_histogram(bins = 25, fill = "#FFB84D", color = "white", alpha = 0.9) +
+  facet_wrap(~Variabel, scales = "free") +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Distribusi Tiap Variabel", x = "Nilai", y = "Frekuensi") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+
+
+ggplot(df_long, aes(x = Variabel, y = Nilai)) +
+  geom_boxplot(fill = "#FF9999", alpha = 0.8, outlier.colour = "#D45252", outlier.size = 3) +
+  theme_minimal(base_family = "Segoe UI") +
+  labs(title = "Boxplot – Deteksi Outlier", x = "", y = "Nilai") +
+  theme(plot.title = element_text(size = 16, face = "bold", color = "#8B6F47"))
+``` 
+
+## 3. Korelasi
+```{r}
+library(corrplot)
+
+corr_mat <- cor(df_num, use = "pairwise.complete.obs", method = "pearson")
+
+corrplot(corr_mat,
+         method = "color",
+         addCoef.col = "black",
+         number.cex = 1,
+         tl.col = "black",
+         tl.srt = 45,
+         title = "Matriks Korelasi Pearson",
+         mar = c(0,0,2,0),
+         col = colorRampPalette(c("#FF9999", "#FFB84D", "#FFFBE6", "#B3E2A7"))(200))
+
+``` 
+
+
+## 4. Scaling dan Winsorizing
+```{r}
+robust_scale <- function(x) (x - median(x)) / mad(x)
+df_robust <- df_num %>% mutate(across(everything(), robust_scale))
+
+winsorize_vec <- function(x, probs = c(0.01, 0.99)) {
+  qs <- quantile(x, probs = probs, na.rm = TRUE)
+  pmin(pmax(x, qs[1]), qs[2])
+}
+
+df_wins_manual <- as.data.frame(lapply(df_num, winsorize_vec))
+colnames(df_wins_manual) <- colnames(df_num)
+df_scaled <- as.data.frame(scale(df_wins_manual))
+
+library(dplyr)
+df_final <- bind_cols(Provinsi = df$Provinsi, df_scaled)
+``` 
+
+## 5. PCA
+```{r}
+pca <- prcomp(df_scaled, center = FALSE, scale. = FALSE)
+summary(pca)
+
+plot(pca, type = "l", main = "Scree Plot PCA", col = "#D4A574", lwd = 3)
+
+pca$rotation %>% round(3)
+
+df_pca <- as.data.frame(pca$x[, 1:2])
+colnames(df_pca) <- c("PC1", "PC2")
+``` 
+
+## 6. Hierarchical Clustering
+```{r}
+dist_pca <- dist(df_pca, method = "euclidean")
+hc_avg <- hclust(dist_pca, method = "average")
+
+plot(hc_avg, main = "Hierarchical Clustering (Average)", xlab = "", sub = "", cex = 0.7)
+```
+
+### Visualisasi K = 1 sampai 5
+```{r}
+for (k in 1:5) {
+  clusters_k <- cutree(hc_avg, k = k)
+  df_plot <- data.frame(df_pca, cluster = as.factor(clusters_k))
+
+  print(
+    ggplot(df_plot, aes(x = PC1, y = PC2, color = cluster)) +
+      geom_point(size = 3) +
+      labs(title = paste("Hierarchical Clustering — K =", k),
+           x = "PC1", y = "PC2") +
+      theme_minimal() +
+      theme(plot.title = element_text(size = 14, face = "bold"))
+  )
+}
+```
+
+## 7. Silhouette Score
+```{r}
+library(cluster)
+
+sil_scores <- c()
+
+for (k in 2:10) {
+  cluster_cut <- cutree(hc_avg, k = k)
+  sil <- silhouette(cluster_cut, dist_pca)
+  sil_scores[k] <- mean(sil[, 3])
+}
+
+plot(2:10, sil_scores[2:10], type = "b", pch = 19, col = "blue",
+     xlab = "Jumlah Cluster (k)", ylab = "Rata-rata Silhouette",
+     main = "Silhouette Score untuk Hierarchical Clustering")
+``` 
+
+## 8. Elbow Method
+```{r}
+library(factoextra)
+set.seed(123)
+
+fviz_nbclust(df_pca, kmeans, method = "wss") +
+  ggtitle("Elbow Method")
+```
+
+```{r}
+# Membuat klaster untuk k = 3
+clusters_3 <- cutree(hc_avg, k = 3)
+
+# Gabungkan dengan nama provinsi
+cluster_members <- data.frame(
+  Provinsi = df$Provinsi,
+  Cluster = clusters_3
+)
+
+# Tampilkan anggota tiap klaster
+cluster_members %>% 
+  arrange(Cluster)
+
+# Tentukan jumlah cluster
+k <- 3
+
+# Buat klaster
+clusters_k <- cutree(hc_avg, k = k)
+
+# Gabungkan dengan data numerik
+df_clustered <- data.frame(
+  Cluster = as.factor(clusters_k),
+  df_num
+)
+
+# Hitung rata-rata
+cluster_means <- df_clustered %>% 
+  group_by(Cluster) %>% 
+  summarise(across(everything(), mean, na.rm = TRUE))
+
+cluster_means
+```

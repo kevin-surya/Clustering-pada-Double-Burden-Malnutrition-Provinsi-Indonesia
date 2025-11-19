@@ -1,0 +1,205 @@
+---
+title: "Single Linkage"
+author: "Amira Fatin"
+date: "2025-11-17"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## 1. Load Package
+
+```{r load library}
+library(readxl)      # Import data Excel
+library(tidyverse)   # dplyr, ggplot2, mutate, pipe, dll
+library(cluster)     # Silhouette
+library(factoextra)  # Visualisasi clusteing
+library(dendextend)  # Modifikasi dendrogram
+library(corrplot)    # Matriks korelasi
+
+```
+
+## 2.Import Data
+
+```{r}
+data <- read_excel(
+  "C:/Users/HP/Downloads/Data clustering obesitas,PoU,Kerawanan makanan.xlsx"
+)
+
+glimpse(data)
+```
+
+## 3. Pilih Variabel Numerik
+
+```{r}
+data_num <- data %>%
+  select(`Prevalensi Obesitas`,
+         `Prevalensi Ketidakcukupan Pangan`,
+         `Kerawanan Pangan`)
+```
+
+## 4. Preprocessing Data
+
+a. Cek missing value
+```{r}
+colSums(is.na(data_num))
+data_num_clean <- data_num %>% drop_na()
+```
+a. Deteksi Outlier
+```{r}
+par(mfrow = c(1, 3))
+for (v in names(data_num_clean)) {
+  boxplot(data_num_clean[[v]],
+          main = paste("Boxplot -", v),
+          col = "skyblue")
+}
+par(mfrow = c(1, 1))  # reset layout
+```
+b.Trimming Outlier
+```{r}
+remove_outlier_iqr <- function(x) {
+  Q1 <- quantile(x, 0.25, na.rm = TRUE)
+  Q3 <- quantile(x, 0.75, na.rm = TRUE)
+  IQR <- Q3 - Q1
+  lower <- Q1 - 1.5 * IQR
+  upper <- Q3 + 1.5 * IQR
+  x[x < lower] <- lower     # trimming lembut
+  x[x > upper] <- upper
+  return(x)
+}
+
+data_iqr <- data_num_clean %>%
+  mutate(across(everything(), remove_outlier_iqr))
+```
+c. Standardisasi Robust scalling
+```{r}
+robust_scale <- function(x) {
+  med <- median(x, na.rm = TRUE)
+  mad_val <- mad(x, constant = 1, na.rm = TRUE)
+  (x - med) / mad_val
+}
+
+data_scaled <- data_iqr %>%
+  mutate(across(everything(), robust_scale))
+
+```
+d. Cek Korelasi
+```{r}
+corrplot(cor(data_iqr),
+         method = "color",
+         tl.col = "black",
+         tl.srt = 45,
+         number.cex = 0.8)
+```
+
+## 5. Hitung Jarak Euclidean
+
+```{r}
+dist_mat <- dist(data_scaled, method = "euclidean")
+```
+
+## 6. Hierarchical Clustering — Single Linkage
+
+```{r}
+hc_single <- hclust(dist_mat, method = "single")
+```
+
+## 7. Plot Dendogram
+
+```{r}
+plot(hc_single,
+     main = "Dendrogram — Single Linkage",
+     xlab = "Provinsi",
+     sub = "",
+     cex = 0.6)
+```
+
+## 8. Menghitung Selisih antar Height
+
+```{r}
+heights <- hc_single$height
+jump <- diff(heights)
+
+```
+
+## 9. Big Jump Plot
+
+```{r}
+plot(jump, type = "b",
+     xlab = "Merge Step",
+     ylab = "Selisih Height (Jump)",
+     main = "Big Jump Plot untuk Menentukan K Optimal")
+big_jump_step <- which.max(jump)
+cat("Big Jump terbesar terjadi pada merge step ke-", big_jump_step, "\n")
+```
+
+## 10. Hitung Jumlah klaster Optimal 
+
+```{r}
+k_opt <- length(heights) - big_jump_step + 1
+cat("K optimal berdasarkan Big Jump =", k_opt, "\n")
+```
+
+
+## 11. Menentukan Jumlah klaster
+
+```{r}
+plot(hc_single,
+     main = "Dendrogram — Single Linkage",
+     xlab = "Provinsi",
+     sub = "",
+     cex = 0.6)
+k <- 3
+clusters <- cutree(hc_single, k = 3)
+
+rect.hclust(hc_single, k = k, border = 2:4)
+
+```
+
+## 12. Evaluasi kualitas klaster dengan Silhouette
+
+```{r}
+sil <- silhouette(clusters, dist_mat)
+
+cat("Rata-rata Silhouette Score =", round(mean(sil[, 3]), 4), "\n\n")
+
+fviz_silhouette(sil)
+
+```
+
+## 13. Tabel Hasil Klaster 
+
+```{r}
+hasil_cluster <- data.frame(
+  Provinsi = data$Provinsi,
+  Cluster = clusters
+)
+```
+
+
+## 14. Tampilkan provinsi per klaster
+
+```{r}
+for (i in 1:k) {
+  cat("Kelompok", i, "= ",
+      paste(hasil_cluster$Provinsi[hasil_cluster$Cluster == i],
+            collapse = ", "),
+      "\n\n")
+}
+
+```
+
+## 15. Rata-rata  Klaster 
+
+```{r}
+cluster_means <- aggregate(data_num, 
+                           by = list(Cluster = clusters), 
+                           FUN = mean)
+
+cat("Rata-rata setiap klaster:\n")
+print(cluster_means)
+
+```
+`

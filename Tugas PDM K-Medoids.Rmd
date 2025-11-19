@@ -1,0 +1,242 @@
+---
+title: "Preprocessing Data Klasterisasi K-Means"
+author: "Analisis Paradoks Gizi"
+date: "November 2025"
+output: 
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 2
+    code_folding: hide
+    theme: paper
+    highlight: tango
+    css: styles.css
+---
+```{css, echo=FALSE}
+body {
+  background-color: #FAFDF6 !important;
+  font-family: "Segoe UI", Calibri, sans-serif;
+  color: #2C3E50;
+}
+
+.main-container {
+  background-color: #FAFDF6 !important;
+}
+
+.tocify {
+  background-color: #FFFFFF !important;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.06);
+  border: 1px solid #E8ECEF;
+}
+
+.tocify-header {
+  font-weight: 600;
+  color: #2C3E50;
+}
+
+.tocify-item {
+  color: #34495E !important;
+  font-weight: 500;
+}
+
+.tocify-item.active {
+  background-color: #E3F2FD !important;
+  font-weight: bold;
+  border-left: 4px solid #3498DB;
+  color: #1976D2 !important;
+}
+
+h1, h2, h3, h4 {
+  color: #2C3E50 !important;
+  font-weight: 600;
+}
+
+h1 {
+  border-bottom: 3px solid #3498DB;
+  padding-bottom: 10px;
+}
+
+h2 {
+  border-bottom: 1px solid #E0E0E0;
+  padding-bottom: 8px;
+}
+
+pre {
+  background-color: #F5F8F5 !important;
+  border: 1px solid #E0E0E0;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+
+code {
+  background-color: #EBF5FB !important;
+  color: #2C3E50;
+}
+```
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.width = 10, fig.height = 6)
+```
+
+# Load Library & Data
+```{r}
+library(readxl)     
+library(cluster)     
+library(factoextra)  
+library(dplyr)       
+library(readr)      
+library(ggplot2)    
+library(tidyr)
+library(corrplot)
+
+setwd("C:/Users/adiit/Downloads")
+df <- read_excel("data_tugas.xlsx")
+
+# Lihat data
+print(head(df))
+print(colnames(df))
+# Pisahkan Provinsi dari variabel yang ingin diklasterisasi
+df_cluster <- df %>%
+  select(-Provinsi) # Hapus kolom 'Provinsi' dari set data clustering
+
+# Jadikan 'Provinsi' sebagai nama baris (rownames) untuk identifikasi
+rownames(df_cluster) <- df$Provinsi
+```
+
+# Preprocesing
+## 2.1 Matrix Korelasi
+```{r}
+# Matriks Korelasi
+corr_mat <- cor(df_cluster, use = "pairwise.complete.obs", method = "pearson")
+
+corrplot::corrplot(corr_mat,
+                   method = "color",
+                   addCoef.col = "black",
+                   number.cex = 1,
+                   tl.col = "black",
+                   tl.srt = 45,
+                   title = "Matriks Korelasi Pearson",
+                   mar = c(0,0,2,0),
+                   col = colorRampPalette(c("#FF9999", "#FFB84D", "#FFFBE6", "#B3E2A7"))(200))
+```
+
+## 2.2 PCA
+```{r}
+# PCA
+pca <- prcomp(df_cluster, center = FALSE, scale. = FALSE)
+summary(pca)
+
+plot(pca, type = "l", main = "Scree Plot PCA", col = "#D4A574", lwd = 3)
+pca$rotation %>% round(3)
+
+df_pca <- as.data.frame(pca$x[, 1:2])
+colnames(df_pca) <- c("PC1", "PC2")
+```
+
+# Analisis CLuster
+## 3.1 Penentuan Jumlah Cluster Optimal
+```{r}
+# 4. Mencari K Optimal
+k_optimal<-fviz_nbclust(
+  df_pca,
+  pam,
+  method = "silhouette"
+)
+k_optimal
+print(k_optimal$data)
+```
+
+## 3.2 K-Medoids (k = 2) & Visualisasi Cluster
+```{r}
+# 5. Menjalankan Algoritma K-Medoid (PAM)
+k_terpilih <- 2
+print(paste("Menjalankan K-Medoid dengan k =", k_terpilih))
+pam_result <- pam(df_pca, k = k_terpilih)
+
+# Lihat ringkasan hasil
+print(pam_result)
+
+# 6. Visualisasi Hasil Cluster
+cluster_plot <- fviz_cluster(pam_result,
+                             data = df,
+                             ellipse.type = "convex",    # Jenis elips (bisa juga "t", "norm")
+                             geom = "point",             # Tampilkan sebagai titik
+                             repel = TRUE,               # Agar label tidak tumpang tindih
+                             ggtheme = theme_minimal(),
+                             main = "Hasil Klustering K-Medoid (PAM)")
+
+print(cluster_plot)
+```
+
+## 3.3 Profil Rata-rata Tiap Cluster (Variabel Asli)
+```{r}
+# 7. Menganalisis Hasil
+
+# Menambahkan hasil cluster ke data asli
+final_data <- df %>%
+  mutate(Cluster = pam_result$clustering)
+
+# Tampilkan data dengan label clusternya
+print("Data Lengkap dengan Label Cluster:")
+print(head(final_data))
+
+# Melihat 'medoid' (pusat cluster)
+print("Nilai dari Medoids:")
+print(pam_result$medoids)
+
+# Melihat provinsi yang menjadi medoid
+print("Provinsi yang menjadi Medoid:")
+print(df[pam_result$id.med, ]) 
+
+# Menghitung rata-rata variabel untuk setiap cluster
+print("Menghitung profil cluster...")
+cluster_profile <- final_data %>%
+  group_by(Cluster) %>%
+  summarise(
+    Rata_Prevalensi_Obesitas = mean(`Prevalensi Obesitas`),
+    Rata_Prevalensi_Ketidakcukupan_Pangan = mean(`Prevalensi Ketidakcukupan Pangan`),
+    Rata_Prevalensi_Kerawanan_Pangan = mean(`Kerawanan Pangan`),
+    Jumlah_Anggota = n()
+  )
+
+print("Profil Cluster (Rata-rata):")
+print(cluster_profile)
+```
+
+## 3.4 Perhitungan hasil akhir 
+```{r echo=FALSE, message=FALSE}
+# Membuat Ulang Tabel Perhitungan Akhir R
+print("--- Membuat Tabel Perhitungan Jarak Akhir")
+
+# 1. Ambil data medoid dari hasil PAM
+medoid_data <- pam_result$medoids
+medoid_data
+# 2. Buat fungsi jarak Euclidean
+euclidean_dist <- function(p1, p2) {
+  return(sqrt(sum((p1 - p2)^2)))
+}
+
+# 3. Hitung jarak setiap baris di data MENTAH ke medoid 1 dan 2
+dist_to_m1 <- apply(df_pca, 1, function(row) euclidean_dist(row, medoid_data[1, ]))
+dist_to_m2 <- apply(df_pca, 1, function(row) euclidean_dist(row, medoid_data[2, ]))
+
+# 4. Buat tabel hasil akhir yang rapi
+hasil_akhir_manual_R <- data.frame(
+  Provinsi = df$Provinsi,
+  Jarak_ke_Medoid_1 = round(dist_to_m1, 4),
+  Jarak_ke_Medoid_2 = round(dist_to_m2, 4),
+  Klaster_Final_R = pam_result$clustering
+)
+
+# 5. Tambahkan kolom 'Biaya' (jarak minimum)
+hasil_akhir_manual_R <- hasil_akhir_manual_R %>%
+  mutate(
+    Biaya_Minimum = pmin(Jarak_ke_Medoid_1, Jarak_ke_Medoid_2)
+  )
+
+# 6. Tampilkan tabel perhitungan akhir
+print(hasil_akhir_manual_R) 
+```
