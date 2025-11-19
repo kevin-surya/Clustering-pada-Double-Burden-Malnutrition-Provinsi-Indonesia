@@ -33,12 +33,19 @@ install.packages(c(
 - Data sumber (file Excel) tidak ada dalam folder ini — setiap `.Rmd` mereferensikan lokasi file Excel di mesin pembuatnya. Anda harus menyediakan file data dan memperbarui variabel `file_path` atau argumen `read_excel()` pada masing-masing dokumen agar analisis berjalan.
 - Beberapa skrip memanggil fungsi atau variabel yang diasumsikan sudah tersedia (mis. `Data_clustering_obesitas_PoU_Kerawanan_makanan`, `dataward3`); periksa awal skrip untuk menyesuaikan nama dataset atau menjalankan sel pendahulu yang memuat data.
 
-**Saran cepat:**
-- Untuk konsistensi, simpan file data ke folder yang sama dengan `.Rmd` lalu gunakan path relatif, mis. `read_excel("data_tugas.xlsx")`.
-- Jika Anda menemukan error terkait paket yang hilang, jalankan perintah `install.packages()` seperti contoh di atas, lalu restart R session.
-
-Jika mau, saya bisa:
-- Menyesuaikan semua path data dalam `.Rmd` menjadi path relatif, atau
-- Menambahkan file `requirements.R` yang menginstal paket-paket yang diperlukan.
+**Penjelasan Langkah Analisis**
+- **Import Data**: Membaca data Excel dengan `read_excel()` ke data frame; pastikan path (atau file) tersedia.
+- **Eksplorasi Data (EDA)**: Gunakan `glimpse()`, `summary()`, histogram, dan boxplot untuk memahami distribusi, missing, dan outlier.
+- **Cek Missing & Pembersihan**: Hitung `sum(is.na(.))` dan gunakan `drop_na()` atau `na.omit()` bila perlu untuk menghindari error analisis.
+- **Deteksi & Penanganan Outlier**: Deteksi dengan boxplot; gunakan trimming IQR atau `winsorize` untuk meredam pengaruh nilai ekstrem.
+- **Scaling / Normalisasi**: Terapkan `scale()` (z-score) atau robust scaling ((x-median)/MAD) supaya variabel sebanding untuk perhitungan jarak.
+- **PCA (Principal Component Analysis)**: Jalankan `prcomp()` untuk mereduksi dimensi dan memvisualisasikan data pada `PC1`/`PC2`.
+- **Matriks Jarak & Clustering Hierarki**: Hitung `dist(...)` dan gunakan `hclust()` dengan metode seperti `single`, `complete`, `average`, atau `ward.D2` sesuai tujuan.
+- **Dendrogram & Pemilihan k**: Visualisasikan dendrogram (`plot(hclust(...))`) dan gunakan `cutree(hc, k=...)` atau cari "big jump" pada `hc$height` untuk menentukan `k`.
+- **K-Means & K-Medoids (PAM)**: Gunakan `kmeans()` untuk centroid-based clustering dan `pam()` untuk medoid-based (lebih tahan outlier).
+- **Pemilihan Jumlah Klaster**: Evaluasi dengan Elbow (WCSS), Silhouette (`silhouette()`), dan big-jump untuk hierarchical clustering.
+- **Evaluasi & Profiling**: Hitung rata-rata variabel per cluster (`group_by(cluster) %>% summarise(...)`) untuk menginterpretasi karakteristik tiap cluster.
+- **Visualisasi Hasil**: Gunakan scatter PCA berwarna menurut cluster (`ggplot2`/`fviz_cluster()`), dendrogram ber-border (`rect.hclust()`), dan plot Silhouette.
+- **Praktik Baik**: Set `set.seed()` untuk reproduktibilitas, dokumentasikan asumsi, dan perbaiki path ke file data agar portabel.
 
 ---
